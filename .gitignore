@@ -1,0 +1,19 @@
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Logs
+*.log
+
+# Env
+.env
+.env.*
+
+# Node artifacts (in case someone runs locally)
+node_modules/
+dist/
+
+# Android (will be extended by Android Studio .gitignore inside mobile/)
+*.iml
