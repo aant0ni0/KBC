@@ -1,4 +1,4 @@
-import { ValidationRule, TransactionContext } from '../Rule';
+import { ValidationRule, TransactionContext } from "../../coupon-engine/Rule";
 
 export class RequiredItemRule implements ValidationRule {
     constructor(private requiredItemId: string, private itemNameForError: string) {}

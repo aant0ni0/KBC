@@ -1,11 +1,16 @@
 import express, { Request, Response, Router } from 'express';
 
 import { Coupon } from '../models/Coupon';
-import { MinimumValueRule } from '../coupon-engine/rules/MinimumValueRule';
-import { RequiredItemRule } from '../coupon-engine/rules/RequiredItemRule';
-import { CouponValidator } from '../coupon-engine/CouponValidator';
-import { TransactionContext, ValidationRule } from '../coupon-engine/Rule';
+import { MinimumValueRule } from '../domain/coupon-engine/rules/MinimumValueRule';
+import { RequiredItemRule } from '../domain/coupon-engine/rules/RequiredItemRule';
+import { CouponValidator } from '../domain/coupon-engine/CouponValidator';
+import { TransactionContext, ValidationRule } from '../domain/coupon-engine/Rule';
 import { Pool } from 'pg';
+import {
+    findCouponByCode,
+    findRulesByCouponId,
+} from "../infrastructure/repositories/couponRepository";
+import { RuleRow } from "../infrastructure/repositories/types";
 
 const pool = new Pool({
     host: process.env.DB_HOST,
@@ -17,48 +22,59 @@ const pool = new Pool({
 
 const router: Router = express.Router();
 
+router.post("/validate", async (req: Request, res: Response) => {
+    const { couponCode, cartTotal, cartItemIds } = req.body ?? {};
 
+    if (typeof couponCode !== "string" || couponCode.trim().length === 0) {
+        return res.status(400).json({
+            success: false,
+            message: "couponCode must be a non-empty string",
+        });
+    }
 
-// --- ENDPOINT ---
+    if (typeof cartTotal !== "number" || Number.isNaN(cartTotal) || cartTotal < 0) {
+        return res.status(400).json({
+            success: false,
+            message: "cartTotal must be a non-negative number",
+        });
+    }
 
-router.post('/validate', async (req: Request, res: Response) => {
-    const { couponCode, cartTotal, cartItemIds } = req.body;
-    console.log(`Otrzymano próbę użycia kuponu: ${couponCode}`);
+    if (!Array.isArray(cartItemIds) || !cartItemIds.every((x) => typeof x === "string")) {
+        return res.status(400).json({
+            success: false,
+            message: "cartItemIds must be an array of strings",
+        });
+    }
 
     try {
-        // 1. Pobierz kupon z bazy
-        const couponResult = await pool.query(
-            'SELECT * FROM coupons WHERE code = $1',
-            [couponCode]
-        );
-        console.log(`${couponResult}`);
-        if (couponResult.rowCount === 0) {
+        const couponRow = await findCouponByCode(pool, couponCode);
+        if (!couponRow) {
             return res.status(404).json({
                 success: false,
-                message: 'Taki kupon nie istnieje.'
+                message: "Taki kupon nie istnieje.",
             });
         }
-        const couponRow = couponResult.rows[0];
-        console.debug('couponRow:', couponRow);
 
-        // 2. Pobierz reguły dla kuponu
-        const rulesResult = await pool.query(
-            'SELECT * FROM rules WHERE coupon_id = $1',
-            [couponRow.id]
-        );
-        console.debug('rules rows from db:', rulesResult.rows);
-        const rules = rulesResult.rows.map(rule => {
-            switch (rule.type) {
-                case 'MinimumValueRule':
-                    return new MinimumValueRule(Number(rule.value));
-                case 'RequiredItemRule':
-                    return new RequiredItemRule(rule.item_id, rule.value);
-                default:
-                    return null;
-            }
-        }).filter((r): r is MinimumValueRule | RequiredItemRule => r !== null);
+        const ruleRows = await findRulesByCouponId(pool, couponRow.id);
 
-        // 3. Zbuduj obiekt Coupon
+        const rules = ruleRows
+            .map((rule: RuleRow) => {
+                switch (rule.type) {
+                    case "MinimumValueRule":
+                        return new MinimumValueRule(Number(rule.value));
+                    case "RequiredItemRule":
+                        return new RequiredItemRule(
+                            rule.item_id ?? "",
+                            rule.value ?? ""
+                        );
+                    default:
+                        return null;
+                }
+            })
+            .filter(
+                (r): r is MinimumValueRule | RequiredItemRule => r !== null
+            );
+
         const coupon = new Coupon(
             couponRow.code,
             Number(couponRow.discount_amount),
@@ -66,49 +82,43 @@ router.post('/validate', async (req: Request, res: Response) => {
             rules
         );
 
-        // 4. Zbuduj kontekst walidacji
         const context: TransactionContext = {
-            totalAmount: Number(cartTotal),
-            itemIds: cartItemIds || [],
-            transactionDate: new Date()
+            totalAmount: cartTotal,
+            itemIds: cartItemIds,
+            transactionDate: new Date(),
         };
 
-        // 5. Walidacja reguł
         const validationResult = CouponValidator.validate(coupon.rules, context);
         if (!validationResult.valid) {
             return res.status(400).json({
                 success: false,
-                message: validationResult.message
+                message: validationResult.message,
             });
         }
 
-        // 6. Oblicz nową cenę
-        let finalPrice = context.totalAmount;
         let discountValue = 0;
+
         if (coupon.discountPercent > 0) {
             discountValue = context.totalAmount * coupon.discountPercent;
-            finalPrice -= discountValue;
         } else {
             discountValue = coupon.discountAmount;
-            finalPrice -= coupon.discountAmount;
         }
-        if (finalPrice < 0) finalPrice = 0;
 
-        // 7. Zwróć sukces
+        const finalPrice = Math.max(0, context.totalAmount - discountValue);
+
         return res.json({
             success: true,
-            message: 'Kupon został zastosowany!',
+            message: "Kupon został zastosowany!",
             originalPrice: context.totalAmount,
-            finalPrice: finalPrice,
-            discountValue: discountValue
+            finalPrice,
+            discountValue,
         });
-    } catch (err: any) {
-        console.error('Błąd walidacji kuponu:', err?.stack || err);
-        const safeMessage = 'Błąd serwera podczas walidacji kuponu.';
-        
-        return res.status(500).json({ success: false, message: safeMessage, error: String(err) });
-
-        // return res.status(500).json({ success: false, message: safeMessage });
+    } catch (err) {
+        console.error("Coupon validation error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Internal server error",
+        });
     }
 });
 

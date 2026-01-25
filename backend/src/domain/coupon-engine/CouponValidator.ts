@@ -6,10 +6,6 @@ export interface ValidationResult {
 }
 
 export class CouponValidator {
-    /**
-     * Sprawdza listę reguł dla danego kontekstu.
-     * Jeśli chociaż jedna reguła zwróci false, walidacja kończy się niepowodzeniem.
-     */
     static validate(rules: ValidationRule[], context: TransactionContext): ValidationResult {
         for (const rule of rules) {
             const isRuleSatisfied = rule.isValid(context);
