@@ -11,6 +11,7 @@ import {
     findRulesByCouponId,
 } from "../infrastructure/repositories/couponRepository";
 import { RuleRow } from "../infrastructure/repositories/types";
+import { DateExpiryRule } from '../domain/coupon-engine/rules/DateExpiryRule';
 
 const pool = new Pool({
     host: process.env.DB_HOST,
@@ -67,12 +68,14 @@ router.post("/validate", async (req: Request, res: Response) => {
                             rule.item_id ?? "",
                             rule.value ?? ""
                         );
+                    case "DateExpiryRule":
+                        return rule.value ? new DateExpiryRule(rule.value) : null;
                     default:
                         return null;
                 }
             })
             .filter(
-                (r): r is MinimumValueRule | RequiredItemRule => r !== null
+                (r): r is MinimumValueRule | RequiredItemRule | DateExpiryRule => r !== null
             );
 
         const coupon = new Coupon(
