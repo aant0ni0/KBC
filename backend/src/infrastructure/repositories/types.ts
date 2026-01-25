@@ -9,7 +9,7 @@ export interface CouponRow {
 export interface RuleRow {
 	id: number;
 	coupon_id: number;
-	type: "MinimumValueRule" | "RequiredItemRule";
+	type: "MinimumValueRule" | "RequiredItemRule" | "DateExpiryRule";
 	value: string | null;
 	item_id: string | null;
 }
